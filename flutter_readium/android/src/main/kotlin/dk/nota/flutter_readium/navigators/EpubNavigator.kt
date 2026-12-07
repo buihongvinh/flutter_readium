@@ -3,6 +3,7 @@ package dk.nota.flutter_readium.navigators
 import android.os.Bundle
 import android.view.ViewGroup
 import androidx.fragment.app.FragmentManager
+import androidx.fragment.app.commit
 import androidx.fragment.app.commitNow
 import dk.nota.flutter_readium.FlutterEpubPreferences
 import dk.nota.flutter_readium.ReadiumReaderWidget.Companion.NAVIGATOR_FRAGMENT_TAG
@@ -152,8 +153,25 @@ class EpubNavigator :
     ) {
         val navigator = epubNavigator ?: return
         launch {
-            fragmentManager.commitNow {
-                add(viewGroup, navigator, NAVIGATOR_FRAGMENT_TAG)
+            if (fragmentManager.isDestroyed || navigator.isAdded) {
+                PluginLog.w(
+                    TAG,
+                    "::attachNavigator - skipped (isDestroyed=${fragmentManager.isDestroyed}, isAdded=${navigator.isAdded})",
+                )
+                return@launch
+            }
+            try {
+                if (fragmentManager.isStateSaved) {
+                    fragmentManager.commit(allowStateLoss = true) {
+                        add(viewGroup, navigator, NAVIGATOR_FRAGMENT_TAG)
+                    }
+                } else {
+                    fragmentManager.commitNow(allowStateLoss = true) {
+                        add(viewGroup, navigator, NAVIGATOR_FRAGMENT_TAG)
+                    }
+                }
+            } catch (error: IllegalStateException) {
+                PluginLog.w(TAG, "::attachNavigator - failed to attach fragment: ${error.message}")
             }
         }
     }
@@ -343,7 +361,20 @@ class EpubNavigator :
 
         launch {
             epubNavigator?.let { fragment ->
-                fragment.parentFragmentManager.commitNow { remove(fragment) }
+                if (fragment.isAdded) {
+                    try {
+                        val fm = fragment.parentFragmentManager
+                        if (!fm.isDestroyed) {
+                            if (fm.isStateSaved) {
+                                fm.commit(allowStateLoss = true) { remove(fragment) }
+                            } else {
+                                fm.commitNow(allowStateLoss = true) { remove(fragment) }
+                            }
+                        }
+                    } catch (error: IllegalStateException) {
+                        PluginLog.w(TAG, "::dispose - failed to remove fragment: ${error.message}")
+                    }
+                }
             }
 
             coroutineContext.cancelChildren()
